@@ -133,6 +133,11 @@ void write_file_binary_atomic(const std::string& path,
 } // anonymous namespace
 
 std::string Vault::default_vault_path() {
+    // Allow explicit override (e.g. portable installs, tests, backups).
+    const char* override_path = std::getenv("CRYPTENIUM_VAULT");
+    if (override_path != nullptr && override_path[0] != '\0') {
+        return std::string(override_path);
+    }
 #ifdef _WIN32
     const char* home = std::getenv("USERPROFILE");
 #else
@@ -145,6 +150,28 @@ std::string Vault::default_vault_path() {
 bool Vault::exists(const std::string& path) {
     std::ifstream f(path, std::ios::binary);
     return f.good();
+}
+
+Vault::Info Vault::inspect(const std::string& path) {
+    auto data = read_file_binary(path);
+
+    if (data.size() < HEADER_LEN) {
+        throw std::runtime_error("vault: file too small to be a Cryptenium vault");
+    }
+    if (std::memcmp(data.data(), MAGIC, 12) != 0) {
+        throw std::runtime_error("vault: not a Cryptenium vault file");
+    }
+    if (data[OFF_VERSION] != VERSION) {
+        throw std::runtime_error("vault: unsupported vault version");
+    }
+
+    Info info;
+    info.version     = data[OFF_VERSION];
+    info.mem_limit   = get_u32(data, OFF_MEM_LIMIT);
+    info.ops_limit   = get_u32(data, OFF_OPS_LIMIT);
+    info.entry_count = get_u32(data, OFF_ENTRY_CNT);
+    info.file_size   = static_cast<std::uint64_t>(data.size());
+    return info;
 }
 
 bool Vault::create(const std::string& path, const std::string& master_password) {
@@ -300,6 +327,48 @@ bool Vault::update(const std::string& service,
     return false;
 }
 
+std::vector<Entry> Vault::search(const std::string& query) const {
+    std::vector<Entry> out;
+    if (query.empty()) return out;
+
+    auto lower = [](std::string s) {
+        for (char& c : s) {
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        }
+        return s;
+    };
+    const std::string needle = lower(query);
+
+    for (const auto& e : entries_) {
+        if (lower(e.service).find(needle) != std::string::npos ||
+            lower(e.username).find(needle) != std::string::npos) {
+            out.push_back(e);
+        }
+    }
+    return out;
+}
+
+bool Vault::update_identity(const std::string& service,
+                            const std::string& old_username,
+                            const std::string& new_username,
+                            const std::string& new_password) {
+    for (auto& e : entries_) {
+        if (e.service == service && e.username == old_username) {
+            // Reject a rename that would duplicate another entry.
+            for (const auto& other : entries_) {
+                if (&other != &e && other.service == service &&
+                    other.username == new_username) {
+                    return false;
+                }
+            }
+            e.username = new_username;
+            e.password = new_password;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool Vault::remove(const std::string& service, const std::string& username) {
     auto it = std::remove_if(entries_.begin(), entries_.end(),
                              [&](const Entry& e) {
@@ -316,6 +385,25 @@ void Vault::save() {
         throw std::runtime_error("vault: not open");
     }
     write_file_binary_atomic(path_, build_file());
+}
+
+void Vault::rekey(const std::string& new_master_password) {
+    if (path_.empty() || dek_.empty()) {
+        throw std::runtime_error("vault: not open");
+    }
+
+    // Fresh salt + fresh KEK derived from the new master password.
+    auto salt = crypto::random_bytes(crypto::SALT_LEN);
+    auto new_kek = crypto::derive_kek(new_master_password, salt.data(),
+                                      mem_limit_, ops_limit_);
+
+    salt_ = salt;
+    kek_.resize(crypto::KEY_LEN);
+    std::copy_n(new_kek.data(), crypto::KEY_LEN, kek_.data());
+
+    // build_file() re-wraps the same DEK under the new KEK, so the entry
+    // ciphertexts never change — only the 72-byte wrapped DEK does.
+    save();
 }
 
 std::vector<unsigned char> Vault::serialize_entry(const Entry& e) {

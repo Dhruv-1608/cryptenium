@@ -43,6 +43,15 @@ struct Entry {
 //   u32 password_len + password
 class Vault {
 public:
+    // Non-secret metadata read from the vault header (no password needed).
+    struct Info {
+        std::uint8_t version = 0;
+        std::uint32_t mem_limit = 0;
+        std::uint32_t ops_limit = 0;
+        std::uint32_t entry_count = 0;
+        std::uint64_t file_size = 0;
+    };
+
     // Constructs an empty, locked vault.
     Vault() = default;
     Vault(Vault&&) = default;
@@ -54,6 +63,10 @@ public:
 
     // Returns true if a vault file exists at path.
     static bool exists(const std::string& path);
+
+    // Reads the plaintext header (KDF parameters, entry count, file size)
+    // without requiring the master password. Throws on malformed files.
+    static Info inspect(const std::string& path);
 
     // Creates a brand-new encrypted vault at path with the given master
     // password. Returns false if the file already exists. Throws on I/O error.
@@ -75,10 +88,21 @@ public:
     std::optional<Entry> find(const std::string& service,
                               const std::string& username = "") const;
 
+    // Returns every entry whose service or username contains query
+    // (case-insensitive substring match).
+    std::vector<Entry> search(const std::string& query) const;
+
     // Updates the password of a matching entry. Returns false if not found.
     bool update(const std::string& service,
                 const std::string& username,
                 const std::string& new_password);
+
+    // Updates both the username and password of an entry. Returns false if
+    // the entry does not exist or the new identity collides with another one.
+    bool update_identity(const std::string& service,
+                         const std::string& old_username,
+                         const std::string& new_username,
+                         const std::string& new_password);
 
     // Removes a matching entry. Returns false if not found.
     bool remove(const std::string& service, const std::string& username = "");
@@ -89,6 +113,11 @@ public:
     // Persists the in-memory entries back to the vault file (encrypted).
     // Re-wraps the DEK under the cached KEK; does not require the password.
     void save();
+
+    // Changes the master password. Only the KEK is re-derived (fresh salt)
+    // and the 32-byte DEK is re-wrapped — entries are never re-encrypted.
+    // Requires an unlocked vault (open() must have succeeded).
+    void rekey(const std::string& new_master_password);
 
 private:
     static std::vector<unsigned char> serialize_entry(const Entry& e);

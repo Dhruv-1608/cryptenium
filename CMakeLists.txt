@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.14)
-project(Cryptenium VERSION 1.0.0 LANGUAGES CXX)
+project(Cryptenium VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,6 +15,7 @@ set(SOURCES
     src/vault.cpp
     src/platform.cpp
     src/password_generator.cpp
+    src/json_io.cpp
     src/crypto/Crypto.cpp
 )
 
@@ -23,6 +24,7 @@ set(HEADERS
     include/vault.hpp
     include/platform.hpp
     include/password_generator.hpp
+    include/json_io.hpp
     src/crypto/Crypto.h
 )
 

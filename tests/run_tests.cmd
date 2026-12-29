@@ -53,7 +53,51 @@ echo === 10. version (expect success) ===
 "%EXE%" version >nul 2>&1
 if errorlevel 1 ( echo FAIL: version & set /a FAILED+=1 ) else ( echo PASS )
 
+echo === 11. update password (expect success) ===
+(echo secret123 & echo y) | "%EXE%" update --service gmail --username bob --password newpass123 >nul 2>&1
+if errorlevel 1 ( echo FAIL: update & set /a FAILED+=1 ) else ( echo PASS )
+
+echo === 12. search finds entry ===
+echo secret123 | "%EXE%" search gmail > search_test.txt 2>&1
+findstr /c:"gmail (bob)" search_test.txt >nul
+if errorlevel 1 ( echo FAIL: search & set /a FAILED+=1 ) else ( echo PASS )
+
+echo === 13. audit runs and flags weak password ===
+echo secret123 | "%EXE%" audit > audit_test.txt 2>&1
+findstr /c:"gmail (bob)" audit_test.txt >nul
+if errorlevel 1 ( echo FAIL: audit & set /a FAILED+=1 ) else ( echo PASS )
+
+echo === 14. status reports entry count ===
+"%EXE%" status > status_test.txt 2>&1
+findstr /c:"Entries:       1" status_test.txt >nul
+if errorlevel 1 ( echo FAIL: status & set /a FAILED+=1 ) else ( echo PASS )
+
+echo === 15. export produces JSON (redacted) ===
+echo secret123 | "%EXE%" export --out export_test.json --redacted >nul 2>&1
+findstr /c:"cryptenium-export" export_test.json >nul 2>&1
+if errorlevel 1 ( echo FAIL: export & set /a FAILED+=1 ) else ( echo PASS )
+
+echo === 16. import restores entry into new vault ===
+(echo secret456 & echo secret456) | "%EXE%" init --vault imported_vault.dat >nul 2>&1
+echo secret456 | "%EXE%" import --in export_test.json --vault imported_vault.dat >nul 2>&1
+echo secret456 | "%EXE%" list --vault imported_vault.dat > import_test.txt 2>&1
+findstr /c:"gmail (bob)" import_test.txt >nul
+if errorlevel 1 ( echo FAIL: import & set /a FAILED+=1 ) else ( echo PASS )
+
+echo === 17. rekey changes master password ===
+(echo secret123 & echo newmaster99 & echo newmaster99) | "%EXE%" rekey >nul 2>&1
+echo newmaster99 | "%EXE%" list > rekey_ok.txt 2>&1
+set "REKEY_OK=%ERRORLEVEL%"
+echo secret123 | "%EXE%" list >nul 2>&1
+set "OLD_OK=%ERRORLEVEL%"
+if not "%REKEY_OK%"=="0" ( echo FAIL: rekey-new-password & set /a FAILED+=1 ) else if "%OLD_OK%"=="0" ( echo FAIL: rekey-old-password-accepted & set /a FAILED+=1 ) else ( echo PASS )
+
+echo === 18. get --show prints password ===
+echo newmaster99 | "%EXE%" get --service gmail --username bob --show > get_test.txt 2>&1
+findstr /c:"newpass123" get_test.txt >nul
+if errorlevel 1 ( echo FAIL: get-show & set /a FAILED+=1 ) else ( echo PASS )
+
 echo.
 if "%FAILED%"=="0" ( echo ALL TESTS PASSED ) else ( echo %FAILED% TESTS FAILED )
-del /q list_test.txt 2>nul
+del /q list_test.txt search_test.txt audit_test.txt status_test.txt export_test.json import_test.txt rekey_ok.txt get_test.txt imported_vault.dat 2>nul
 exit /b %FAILED%
