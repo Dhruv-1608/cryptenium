@@ -98,10 +98,17 @@ Because the KEK exists only for the duration of a session, **changing the master
 |---------|-------------|
 | `init` | Create a new encrypted vault and set your master password |
 | `add` | Store a credential (provided or auto-generated) |
-| `get` | Retrieve a credential; password is copied to the clipboard and cleared after 15 s |
+| `get` | Retrieve a credential; password is copied to the clipboard and cleared after 15 s (`--show` prints it, `--timeout` adjusts the clear delay) |
 | `list` | List all stored entries (service / username only — never passwords) |
-| `delete` | Remove a credential (with confirmation prompt) |
-| `generate` | Generate a secure random password with configurable character sets |
+| `search` | Find entries by service or username (case-insensitive substring) |
+| `update` | Change the username and/or password of an entry |
+| `delete` | Remove a credential (with confirmation prompt; `--yes` skips it) |
+| `rekey` | Change the master password — instant, via DEK re-wrap; entries are never re-encrypted |
+| `status` | Show plaintext vault metadata (format, entry count, KDF parameters, file size) |
+| `audit` | Report weak, reused, or empty passwords with strength ratings |
+| `export` | Export entries to a JSON file (`--redacted` omits passwords) |
+| `import` | Import entries from a JSON export (`--overwrite` replaces duplicates) |
+| `generate` | Generate a secure random password with configurable character sets and strength rating (`--copy` puts it on the clipboard) |
 | `version` / `help` | Print version or usage information |
 
 ---
@@ -152,11 +159,33 @@ cryptenium add --service gmail --username bob --generate --length 20 --symbols
 # List all entries
 cryptenium list
 
+# Search entries
+cryptenium search git
+
+# Change a password (or rotate it with --generate)
+cryptenium update --service github --username alice --password newsecret
+cryptenium update --service gmail --new-username robert --generate --length 24 --symbols
+
 # Retrieve a credential (password copied to clipboard, cleared after 15 s)
 cryptenium get --service github
+cryptenium get --service github --show          # print to the terminal instead
+
+# Change the master password (instant DEK re-wrap)
+cryptenium rekey
+
+# Inspect vault metadata without a password
+cryptenium status
+
+# Security audit: weak / reused / empty passwords
+cryptenium audit
+
+# Export to JSON, then import elsewhere
+cryptenium export --out backup.json --redacted
+cryptenium import --in backup.json --overwrite
 
 # Generate a standalone password
 cryptenium generate --length 24 --symbols
+cryptenium generate --length 20 --symbols --copy
 ```
 
 ### Command Reference
@@ -164,33 +193,43 @@ cryptenium generate --length 24 --symbols
 ```
 cryptenium init
 cryptenium add --service <s> --username <u> [--password <p> | --generate [--length <n>] [--symbols]]
-cryptenium get --service <s> [--username <u>]
+cryptenium get --service <s> [--username <u>] [--show] [--timeout <s>]
 cryptenium list
-cryptenium delete --service <s> [--username <u>]
-cryptenium generate [--length <n>] [--no-digits] [--no-lower] [--no-upper] [--symbols]
+cryptenium search <query>
+cryptenium update --service <s> [--username <u>] [--new-username <u>] [--password <p> | --generate [--length <n>] [--symbols]]
+cryptenium delete --service <s> [--username <u>] [--yes]
+cryptenium rekey
+cryptenium status
+cryptenium audit
+cryptenium export --out <file> [--redacted]
+cryptenium import --in <file> [--overwrite]
+cryptenium generate [--length <n>] [--no-digits] [--no-lower] [--no-upper] [--symbols] [--copy]
 cryptenium version
 cryptenium help
 ```
 
 > **Note:** For interactive use the master password is read with echo disabled. When piping stdin (e.g. in scripts), trailing whitespace is trimmed so piped input behaves consistently.
 
+> **Note:** Every vault command accepts `--vault <path>` to target an alternate vault file. The `CRYPTENIUM_VAULT` environment variable is also honoured and takes precedence over the default location.
+
 ### Vault Location
 
 - **Windows:** `%USERPROFILE%\.cryptenium\vault.dat`
 - **Linux / macOS:** `~/.cryptenium/vault.dat`
+- Override: `--vault <path>` or `CRYPTENIUM_VAULT=<path>`
 
 ---
 
 ## Testing
 
-An automated end-to-end suite runs 10 scenarios against an isolated test home (`USERPROFILE`/`HOME`), so your real vault is never touched:
+An automated end-to-end suite runs 18 scenarios against an isolated test home (`USERPROFILE`/`HOME`), so your real vault is never touched:
 
 ```bash
 cd tests
 run_tests.cmd        # Windows / cmd
 ```
 
-The suite verifies: init, duplicate-init, add, generated-password add, list contents, wrong-password rejection, confirmed delete, cancelled delete, generation, and version output.
+The suite verifies: init, duplicate-init, add, generated-password add, list contents, wrong-password rejection, confirmed delete, cancelled delete, generation, version, update, search, audit, status, export, import, rekey, and `get --show`.
 
 ---
 
@@ -201,12 +240,14 @@ cryptenium/
 ├── include/
 │   ├── cli.hpp                  # CLI command parsing & dispatch
 │   ├── vault.hpp                # Vault storage interface (binary, encrypted)
+│   ├── json_io.hpp              # JSON export/import (self-contained parser)
 │   ├── password_generator.hpp   # CSPRNG password generation
 │   └── platform.hpp             # Hidden input & clipboard helpers
 ├── src/
 │   ├── main.cpp                 # Entry point
 │   ├── cli.cpp                  # Command implementations
 │   ├── vault.cpp                # Encrypted binary vault read/write
+│   ├── json_io.cpp              # JSON export/import implementation
 │   ├── password_generator.cpp   # Secure password generation
 │   ├── platform.cpp             # OS-specific helpers
 │   └── crypto/
@@ -225,8 +266,7 @@ cryptenium/
 
 - [x] **Phase 1 — Secure Core**: encrypted vault, master password, `init` / `add` / `get` / `list` / `delete` / `generate`
 - [x] **Phase 2 — Envelope encryption**: Argon2id KEK, wrapped DEK, per-entry keys, constant-time verification
-- [ ] `rekey` (change master password — instant via DEK re-wrap)
-- [ ] `status` / `backup` / `export` / `import`
+- [x] **Phase 2.5 — Vault management**: `rekey` (instant DEK re-wrap), `status`, `search`, `update`, `audit`, JSON `export` / `import`, `get --show` / `--timeout`, `CRYPTENIUM_VAULT` override
 - [ ] Recovery codes (BIP39-style)
 - [ ] Progressive delay + lockdown on failed unlocks
 - [ ] Vault tamper detection (canary values, Merkle root, signatures)
